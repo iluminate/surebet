@@ -1,4 +1,5 @@
-import { BetData, ScrapingResult } from '../types';
+import { BetData, ScrapingResult, MarketType, OutcomeType } from '../types';
+import { get } from 'lodash';
 
 interface FetchResponse {
   data: any;
@@ -25,7 +26,6 @@ export abstract class BaseScraper {
       const response = await fetch(url, {
         method: 'GET',
         headers: {
-          'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Safari/537.36',
           ...headers
         },
         signal: controller.signal
@@ -60,24 +60,7 @@ export abstract class BaseScraper {
   }
 
   protected extractFromJson(data: any, path: string): any {
-    const keys = path.split('.');
-    let result = data;
-    
-    for (const key of keys) {
-      if (result === null || result === undefined) {
-        return null;
-      }
-      
-      if (key.includes('[') && key.includes(']')) {
-        const [arrayKey, indexStr] = key.split('[');
-        const index = parseInt(indexStr.replace(']', ''));
-        result = result[arrayKey]?.[index];
-      } else {
-        result = result[key];
-      }
-    }
-    
-    return result;
+    return get(data, path, null);
   }
 
   protected normalizeOdd(oddValue: string | number): number {
@@ -96,17 +79,19 @@ export abstract class BaseScraper {
   }
 
   protected createBetData(
-    market: string,
+    market: MarketType,
     event: string,
-    outcome: 'local' | 'empate' | 'visitante',
-    odd: string | number
+    outcome: OutcomeType,
+    odd: string | number,
+    threshold?: number
   ): BetData {
     return {
       bookmaker: this.bookmakerName,
       market,
       event,
       outcome,
-      odd: this.normalizeOdd(odd)
+      odd: this.normalizeOdd(odd),
+      ...(threshold !== undefined ? { threshold } : {})
     };
   }
 

@@ -1,13 +1,17 @@
 import * as nodemailer from 'nodemailer';
+import { filter } from 'lodash';
 import { EmailConfig, SurebetResult } from '../types';
 import { SurebetAlgorithm } from '../algorithms';
+import { RecipientService } from './RecipientService';
 
 export class EmailService {
   private transporter: nodemailer.Transporter;
   private config: EmailConfig;
+  private recipientService: RecipientService;
 
-  constructor(config: EmailConfig) {
+  constructor(config: EmailConfig, recipientService: RecipientService) {
     this.config = config;
+    this.recipientService = recipientService;
     this.transporter = nodemailer.createTransport({
       host: config.host,
       port: config.port,
@@ -17,30 +21,20 @@ export class EmailService {
   }
 
   async notifyIfSurebets(results: SurebetResult[]): Promise<void> {
-    const surebets = results.filter(result => result.is_surebet);
+    const surebets = filter(results, 'is_surebet');
+    if (surebets.length === 0) return;
+
+    const recipients = await this.recipientService.getEmails();
+    if (recipients.length === 0) return;
+
+    const subject = `🎯 ${surebets.length} Surebet${surebets.length > 1 ? 's' : ''} Detectada${surebets.length > 1 ? 's' : ''}!`;
     
-    if (surebets.length === 0) {
-      console.log('No se detectaron surebets. No se enviará notificación.');
-      return;
-    }
-
-    try {
-      const subject = `🎯 ${surebets.length} Surebet${surebets.length > 1 ? 's' : ''} Detectada${surebets.length > 1 ? 's' : ''}!`;
-      const htmlContent = this.generateEmailContent(surebets);
-      
-      const mailOptions = {
-        from: this.config.from,
-        to: this.config.to,
-        subject,
-        html: htmlContent
-      };
-
-      await this.transporter.sendMail(mailOptions);
-      console.log(`✅ Notificación enviada: ${surebets.length} surebet(s) detectada(s)`);
-    } catch (error) {
-      console.error('❌ Error enviando notificación:', error);
-      throw error;
-    }
+    await this.transporter.sendMail({
+      from: this.config.from,
+      to: recipients,
+      subject,
+      html: this.generateEmailContent(surebets)
+    });
   }
 
   private generateEmailContent(surebets: SurebetResult[]): string {
@@ -75,10 +69,14 @@ export class EmailService {
     surebets.forEach((surebet, index) => {
       const stakes = SurebetAlgorithm.calculateOptimalStakes(surebet, 100);
       
+      const marketDisplay = surebet.threshold ? 
+        `${surebet.market} ${surebet.threshold}` : 
+        surebet.market;
+      
       html += `
         <div class="surebet">
           <div class="event-name">${index + 1}. ${surebet.event}</div>
-          <div class="market">Mercado: ${surebet.market}</div>
+          <div class="market">Mercado: ${marketDisplay}</div>
           
           <table class="odds-table">
             <tr>
@@ -87,19 +85,14 @@ export class EmailService {
               <th>Stake Óptimo (€100)</th>
             </tr>
             <tr>
-              <td>Local</td>
-              <td>${surebet.best_odds.local.toFixed(2)}</td>
-              <td>€${stakes.local}</td>
+              <td>${surebet.option1_name}</td>
+              <td>${surebet.best_odds.option1.toFixed(2)}</td>
+              <td>€${stakes.option1}</td>
             </tr>
             <tr>
-              <td>Empate</td>
-              <td>${surebet.best_odds.empate.toFixed(2)}</td>
-              <td>€${stakes.empate}</td>
-            </tr>
-            <tr>
-              <td>Visitante</td>
-              <td>${surebet.best_odds.visitante.toFixed(2)}</td>
-              <td>€${stakes.visitante}</td>
+              <td>${surebet.option2_name}</td>
+              <td>${surebet.best_odds.option2.toFixed(2)}</td>
+              <td>€${stakes.option2}</td>
             </tr>
           </table>
           
@@ -131,11 +124,21 @@ export class EmailService {
   async testConnection(): Promise<boolean> {
     try {
       await this.transporter.verify();
-      console.log('✅ Conexión de email verificada correctamente');
       return true;
-    } catch (error) {
-      console.error('❌ Error en la configuración de email:', error);
+    } catch {
       return false;
     }
+  }
+
+  async sendTestEmail(): Promise<void> {
+    const recipients = await this.recipientService.getEmails();
+    if (recipients.length === 0) throw new Error('No recipients');
+
+    await this.transporter.sendMail({
+      from: this.config.from,
+      to: recipients,
+      subject: 'Test Email',
+      html: '<h2>Test OK</h2><p>Sistema funcionando</p>'
+    });
   }
 }
